@@ -1,0 +1,33 @@
+{
+    "feature_count": 22,
+    "features": [
+        "length",
+        "digit_count",
+        "letter_count",
+        "hyphen_count",
+        "dot_count",
+        "vowel_count",
+        "consonant_count",
+        "digit_ratio",
+        "vowel_ratio",
+        "unique_characters",
+        "entropy",
+        "longest_label",
+        "unique_ratio",
+        "average_label_length",
+        "subdomain_count",
+        "consecutive_consonants",
+        "consecutive_digits",
+        "repeated_characters",
+        "letter_ratio",
+        "hyphen_ratio",
+        "alphanumeric_ratio",
+        "suspicious_pattern"
+    ],
+    "metrics": {
+        "accuracy": 0.8477996740257816,
+        "precision": 0.9002796058239847,
+        "recall": 0.7822962962962963,
+        "f1": 0.8371514181080267
+    }
+}

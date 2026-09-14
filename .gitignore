@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 .env
 .vscode/
+database/*.log
+ml/datasets/dga/dga1/DGA-Detection-Training-Dataset-main/dga-training-data-encoded.json.gz
