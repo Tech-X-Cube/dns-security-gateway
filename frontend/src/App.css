@@ -2377,3 +2377,45 @@ footer {
     animation: none !important;
   }
 }
+/* Your existing CSS */
+
+
+/* =========================================
+   ANIMATIONS
+   ========================================= */
+
+.hero-status {
+    animation: statusPulse 3s ease-in-out infinite;
+}
+
+@keyframes statusPulse {
+    0%, 100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.75;
+    }
+}
+
+
+/* =========================================
+   REDUCED MOTION
+   ========================================= */
+
+@media (prefers-reduced-motion: reduce) {
+
+    .hero-status,
+    .stat-card,
+    .inspector,
+    .activity-panel,
+    .engine-panel,
+    .activity-row,
+    .engine-row,
+    footer,
+    .state-dot,
+    .active-dot {
+
+        animation: none !important;
+    }
+}

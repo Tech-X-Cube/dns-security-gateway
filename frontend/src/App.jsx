@@ -20,9 +20,36 @@ import "./App.css";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
+function normalizeDomain(input) {
+  let value = input.trim();
+
+  if (!value) return "";
+
+  try {
+    // If the user pasted a full URL
+    if (!/^https?:\/\//i.test(value)) {
+      value = `https://${value}`;
+    }
+
+    const url = new URL(value);
+
+    return url.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    // Fallback for malformed input
+    return value
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      .split("?")[0]
+      .split("#")[0]
+      .toLowerCase()
+      .replace(/^www\./, "");
+  }
+}
+
 function App() {
   const [domain, setDomain] = useState("");
   const [result, setResult] = useState(null);
+
   const [stats, setStats] = useState({
     total_requests: 0,
     allowed_requests: 0,
@@ -36,10 +63,6 @@ function App() {
   const [health, setHealth] = useState("Checking...");
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
-
-  // =========================================================
-  // LOAD DASHBOARD DATA
-  // =========================================================
 
   const loadDashboard = async () => {
     try {
@@ -85,10 +108,6 @@ function App() {
     }
   };
 
-  // =========================================================
-  // INITIAL LOAD + AUTO REFRESH
-  // =========================================================
-
   useEffect(() => {
     loadDashboard();
 
@@ -99,14 +118,16 @@ function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // =========================================================
-  // DOMAIN INSPECTION
-  // =========================================================
-
   const inspectDomain = async () => {
-    const cleanDomain = domain.trim();
+    const cleanInput = domain.trim();
 
-    if (!cleanDomain || loading) {
+    if (!cleanInput || loading) {
+      return;
+    }
+
+    const extractedDomain = normalizeDomain(cleanInput);
+
+    if (!extractedDomain) {
       return;
     }
 
@@ -120,7 +141,7 @@ function App() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          domain: cleanDomain,
+          domain: extractedDomain,
         }),
       });
 
@@ -130,16 +151,19 @@ function App() {
 
       const data = await response.json();
 
-      setResult(data);
+      setResult({
+        ...data,
+        originalInput: cleanInput,
+        inspectedDomain: extractedDomain,
+      });
 
-      // Refresh statistics/logs after inspection
       await loadDashboard();
     } catch (error) {
       console.error("Domain inspection error:", error);
 
       setResult({
         action: "ERROR",
-        domain: cleanDomain,
+        domain: extractedDomain,
         reason: "Unable to connect to the security gateway.",
       });
     } finally {
@@ -147,43 +171,23 @@ function App() {
     }
   };
 
-  // =========================================================
-  // ENTER KEY
-  // =========================================================
-
   const handleKeyDown = (event) => {
     if (event.key === "Enter") {
       inspectDomain();
     }
   };
 
-  // =========================================================
-  // RESULT TYPE
-  // =========================================================
-
   const getResultType = () => {
     if (!result) return "";
 
     const action = String(result.action || "").toUpperCase();
 
-    if (action === "ALLOW") {
-      return "result-safe";
-    }
-
-    if (action === "BLOCK") {
-      return "result-danger";
-    }
-
-    if (action === "ERROR") {
-      return "result-warning";
-    }
+    if (action === "ALLOW") return "result-safe";
+    if (action === "BLOCK") return "result-danger";
+    if (action === "ERROR") return "result-warning";
 
     return "result-warning";
   };
-
-  // =========================================================
-  // RESULT ICON
-  // =========================================================
 
   const getResultIcon = () => {
     if (!result) return null;
@@ -201,33 +205,17 @@ function App() {
     return <AlertTriangle size={21} />;
   };
 
-  // =========================================================
-  // RESULT LABEL
-  // =========================================================
-
   const getResultLabel = () => {
     if (!result) return "";
 
     const action = String(result.action || "").toUpperCase();
 
-    if (action === "ALLOW") {
-      return "DOMAIN ALLOWED";
-    }
-
-    if (action === "BLOCK") {
-      return "THREAT BLOCKED";
-    }
-
-    if (action === "ERROR") {
-      return "INSPECTION ERROR";
-    }
+    if (action === "ALLOW") return "DOMAIN ALLOWED";
+    if (action === "BLOCK") return "THREAT BLOCKED";
+    if (action === "ERROR") return "INSPECTION ERROR";
 
     return action || "INSPECTION RESULT";
   };
-
-  // =========================================================
-  // STAT CARD
-  // =========================================================
 
   const StatCard = ({
     icon,
@@ -252,10 +240,6 @@ function App() {
       </div>
     );
   };
-
-  // =========================================================
-  // LOG PARSER
-  // =========================================================
 
   const parseLog = (log) => {
     if (typeof log !== "string") {
@@ -287,8 +271,7 @@ function App() {
           "",
       };
     } catch {
-      const blocked =
-        log.toUpperCase().includes("BLOCK");
+      const blocked = log.toUpperCase().includes("BLOCK");
 
       return {
         domain: log,
@@ -297,10 +280,6 @@ function App() {
       };
     }
   };
-
-  // =========================================================
-  // ACTIVITY ROW
-  // =========================================================
 
   const ActivityRow = ({ log }) => {
     const item = parseLog(log);
@@ -348,23 +327,12 @@ function App() {
 
   return (
     <div className="app-shell">
-
-      {/* =====================================================
-          AMBIENT LIGHT
-      ===================================================== */}
-
       <div className="ambient ambient-one" />
       <div className="ambient ambient-two" />
       <div className="ambient ambient-three" />
 
-      {/* =====================================================
-          TOPBAR
-      ===================================================== */}
-
       <header className="topbar glass">
-
         <div className="brand">
-
           <div className="brand-mark">
             <ShieldCheck size={18} />
           </div>
@@ -378,17 +346,12 @@ function App() {
               Secure Resolution Layer
             </div>
           </div>
-
         </div>
 
         <div className="topbar-right">
-
           <div className="system-state">
-
             <span className="state-dot" />
-
             {health}
-
           </div>
 
           <button
@@ -398,25 +361,12 @@ function App() {
           >
             <RefreshCw size={16} />
           </button>
-
         </div>
-
       </header>
 
-      {/* =====================================================
-          MAIN CONTENT
-      ===================================================== */}
-
       <main className="content">
-
-        {/* ===================================================
-            HERO
-        =================================================== */}
-
         <section className="hero">
-
           <div>
-
             <div className="eyebrow">
               <Zap size={11} />
               REAL-TIME DNS PROTECTION
@@ -433,17 +383,14 @@ function App() {
               observe the security engines protecting
               every request through the gateway.
             </p>
-
           </div>
 
           <div className="hero-status glass">
-
             <div className="hero-status-icon">
               <Server size={18} />
             </div>
 
             <div>
-
               <div className="hero-status-title">
                 Gateway {health}
               </div>
@@ -453,19 +400,11 @@ function App() {
                   ? `Updated ${lastUpdated.toLocaleTimeString()}`
                   : "Waiting for gateway"}
               </div>
-
             </div>
-
           </div>
-
         </section>
 
-        {/* ===================================================
-            STATISTICS
-        =================================================== */}
-
         <section className="stats-grid">
-
           <StatCard
             icon={<Activity size={16} />}
             title="DNS REQUESTS"
@@ -493,43 +432,30 @@ function App() {
             value={stats.dga_detections}
             description="Algorithmic domains detected"
           />
-
         </section>
 
-        {/* ===================================================
-            DOMAIN INSPECTOR
-        =================================================== */}
-
         <section className="inspector glass">
-
           <div className="section-heading">
-
             <div>
-
               <div className="section-label">
                 SECURITY INSPECTOR
               </div>
 
-              <h2>
-                Inspect a domain
-              </h2>
+              <h2>Inspect a domain</h2>
 
               <p>
-                Submit a domain to the gateway security engine.
+                Submit a domain or paste a complete URL to
+                the gateway security engine.
               </p>
-
             </div>
 
             <div className="inspector-icon">
               <Search size={18} />
             </div>
-
           </div>
 
           <div className="search-row">
-
             <div className="input-shell">
-
               <Search size={17} />
 
               <input
@@ -539,10 +465,9 @@ function App() {
                   setDomain(event.target.value)
                 }
                 onKeyDown={handleKeyDown}
-                placeholder="Enter a domain, e.g. example.com"
+                placeholder="Enter a domain or paste a URL"
                 autoComplete="off"
               />
-
             </div>
 
             <button
@@ -550,14 +475,12 @@ function App() {
               onClick={inspectDomain}
               disabled={loading || !domain.trim()}
             >
-
               {loading ? (
                 <>
                   <RefreshCw
                     size={15}
                     className="spin"
                   />
-
                   <span>Scanning</span>
                 </>
               ) : (
@@ -566,27 +489,18 @@ function App() {
                   <span>→</span>
                 </>
               )}
-
             </button>
-
           </div>
 
-          {/* =================================================
-              INSPECTION RESULT
-          ================================================= */}
-
           {result && (
-
             <div
               className={`inspection-result ${getResultType()}`}
             >
-
               <div className="result-icon">
                 {getResultIcon()}
               </div>
 
               <div className="result-main">
-
                 <div className="result-label">
                   {getResultLabel()}
                 </div>
@@ -599,7 +513,6 @@ function App() {
                   {result.reason ||
                     "Security engine completed the inspection."}
                 </div>
-
               </div>
 
               <div className="result-action">
@@ -607,53 +520,30 @@ function App() {
                   result.action || "UNKNOWN"
                 ).toUpperCase()}
               </div>
-
             </div>
-
           )}
-
         </section>
 
-        {/* ===================================================
-            LOWER GRID
-        =================================================== */}
-
         <section className="lower-grid">
-
-          {/* =================================================
-              ACTIVITY PANEL
-          ================================================= */}
-
           <div className="activity-panel glass">
-
             <div className="panel-heading">
-
               <div>
-
                 <div className="section-label">
                   LIVE MONITOR
                 </div>
 
-                <h2>
-                  Recent DNS activity
-                </h2>
-
+                <h2>Recent DNS activity</h2>
               </div>
 
               <Activity size={18} />
-
             </div>
 
             <div className="activity-list">
-
               {logs.length === 0 ? (
-
                 <div className="empty-state">
                   No DNS activity recorded yet.
                 </div>
-
               ) : (
-
                 logs
                   .slice()
                   .reverse()
@@ -664,196 +554,119 @@ function App() {
                       log={log}
                     />
                   ))
-
               )}
-
             </div>
-
           </div>
 
-          {/* =================================================
-              SECURITY ENGINES
-          ================================================= */}
-
           <div className="engine-panel glass">
-
             <div className="panel-heading">
-
               <div>
-
                 <div className="section-label">
                   PROTECTION STACK
                 </div>
 
-                <h2>
-                  Security engines
-                </h2>
-
+                <h2>Security engines</h2>
               </div>
 
               <LockKeyhole size={18} />
-
             </div>
 
             <div className="engine-list">
-
               <div className="engine-row">
-
                 <div className="engine-icon">
                   <ShieldCheck size={16} />
                 </div>
 
                 <div className="engine-info">
-
-                  <span>
-                    Blocklist
-                  </span>
-
-                  <small>
-                    Known malicious hosts
-                  </small>
-
+                  <span>Blocklist</span>
+                  <small>Known malicious hosts</small>
                 </div>
 
                 <div className="engine-state">
                   <span className="active-dot" />
                   Active
                 </div>
-
               </div>
 
               <div className="engine-row">
-
                 <div className="engine-icon">
                   <BrainCircuit size={16} />
                 </div>
 
                 <div className="engine-info">
-
-                  <span>
-                    DGA Detection
-                  </span>
-
-                  <small>
-                    XGBoost domain analysis
-                  </small>
-
+                  <span>DGA Detection</span>
+                  <small>XGBoost domain analysis</small>
                 </div>
 
                 <div className="engine-state">
                   <span className="active-dot" />
                   Active
                 </div>
-
               </div>
 
               <div className="engine-row">
-
                 <div className="engine-icon">
                   <RadioTower size={16} />
                 </div>
 
                 <div className="engine-info">
-
-                  <span>
-                    DNS Tunneling
-                  </span>
-
-                  <small>
-                    Suspicious query detection
-                  </small>
-
+                  <span>DNS Tunneling</span>
+                  <small>Suspicious query detection</small>
                 </div>
 
                 <div className="engine-state">
                   <span className="active-dot" />
                   Active
                 </div>
-
               </div>
 
               <div className="engine-row">
-
                 <div className="engine-icon">
                   <Database size={16} />
                 </div>
 
                 <div className="engine-info">
-
-                  <span>
-                    DNS Cache
-                  </span>
-
-                  <small>
-                    300 second TTL cache
-                  </small>
-
+                  <span>DNS Cache</span>
+                  <small>300 second TTL cache</small>
                 </div>
 
                 <div className="engine-state">
                   <span className="active-dot" />
                   Active
                 </div>
-
               </div>
 
               <div className="engine-row">
-
                 <div className="engine-icon">
                   <Activity size={16} />
                 </div>
 
                 <div className="engine-info">
-
-                  <span>
-                    Request Logger
-                  </span>
-
-                  <small>
-                    Security event recording
-                  </small>
-
+                  <span>Request Logger</span>
+                  <small>Security event recording</small>
                 </div>
 
                 <div className="engine-state">
                   <span className="active-dot" />
                   Active
                 </div>
-
               </div>
-
             </div>
-
           </div>
-
         </section>
 
-        {/* ===================================================
-            FOOTER
-        =================================================== */}
-
         <footer>
+          <span>DNS Security Gateway</span>
 
-          <span>
-            DNS Security Gateway
-          </span>
+          <span className="footer-divider">•</span>
 
-          <span className="footer-divider">
-            •
-          </span>
-
-          <span>
-            Real-time protection
-          </span>
+          <span>Real-time protection</span>
 
           <span className="footer-version">
             API v1.0.0
           </span>
-
         </footer>
-
       </main>
-
     </div>
   );
 }

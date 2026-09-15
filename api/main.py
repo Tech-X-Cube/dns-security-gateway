@@ -1,46 +1,27 @@
-
 """
 DNS Security Gateway
-FastAPI Backend
-
-Provides HTTP API endpoints for:
-- Domain checking
-- Health monitoring
-- Gateway statistics
-- Recent security logs
-- Dashboard summary
+FastAPI API
 """
 
-from fastapi import FastAPI, Request
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from pathlib import Path
-import json
+
+import numpy as np
 
 from gateway.controller import GatewayController
+from gateway_logging.logger import read_logs
 
 
 # =========================================================
-# FASTAPI APPLICATION
+# APPLICATION
 # =========================================================
 
 app = FastAPI(
-    title="DNS Security Gateway API",
-    description="API for DNS security inspection, filtering and monitoring.",
-    version="1.0.0",
+    title="DNS Security Gateway",
+    description="AI-powered DNS security gateway",
+    version="1.0.0"
 )
-
-
-@app.middleware("http")
-async def support_api_prefix(request: Request, call_next):
-    """Allow the frontend to use the same /api URLs in dev and production."""
-
-    path = request.scope["path"]
-
-    if path == "/api" or path.startswith("/api/"):
-        request.scope["path"] = path[4:] or "/"
-
-    return await call_next(request)
 
 
 # =========================================================
@@ -51,45 +32,60 @@ gateway = GatewayController()
 
 
 # =========================================================
-# LOG FILE
-# =========================================================
-
-LOG_FILE = Path("database/dns_requests.log")
-FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-
-# =========================================================
-# STATISTICS
-# =========================================================
-
-statistics = {
-    "total_requests": 0,
-    "allowed_requests": 0,
-    "blocked_requests": 0,
-    "dga_detections": 0,
-    "tunnel_detections": 0,
-    "invalid_requests": 0,
-}
-
-
-# =========================================================
 # REQUEST MODEL
 # =========================================================
 
-class DomainRequest(BaseModel):
+class DNSRequest(BaseModel):
     domain: str
 
 
 # =========================================================
-# ROOT ENDPOINT
+# JSON CONVERTER
+# =========================================================
+
+def make_json_safe(value):
+
+    if isinstance(value, dict):
+        return {
+            str(key): make_json_safe(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [
+            make_json_safe(item)
+            for item in value
+        ]
+
+    if isinstance(value, np.ndarray):
+        return [
+            make_json_safe(item)
+            for item in value.tolist()
+        ]
+
+    if isinstance(value, np.integer):
+        return int(value)
+
+    if isinstance(value, np.floating):
+        return float(value)
+
+    if isinstance(value, np.bool_):
+        return bool(value)
+
+    return value
+
+
+# =========================================================
+# ROOT
 # =========================================================
 
 @app.get("/")
 def root():
+
     return {
-        "project": "DNS Security Gateway",
+        "service": "DNS Security Gateway",
         "status": "running",
-        "version": "1.0.0",
+        "version": "1.0.0"
     }
 
 
@@ -99,148 +95,94 @@ def root():
 
 @app.get("/health")
 def health():
+
     return {
         "status": "healthy",
-        "service": "DNS Security Gateway",
+        "service": "DNS Security Gateway"
     }
 
 
 # =========================================================
-# DOMAIN CHECK
+# DOMAIN SECURITY CHECK
 # =========================================================
 
 @app.post("/check")
-def check_domain(request: DomainRequest):
+def check_domain(request: DNSRequest):
 
-    result = gateway.process_request(request.domain)
+    result = gateway.process_request(
+        request.domain
+    )
 
-    statistics["total_requests"] += 1
+    safe_result = make_json_safe(result)
 
-    action = result.get("action", "")
-    reason = result.get("reason", "").lower()
-
-    if action == "ALLOW":
-        statistics["allowed_requests"] += 1
-
-    elif action == "BLOCK":
-        statistics["blocked_requests"] += 1
-
-    if "dga" in reason:
-        statistics["dga_detections"] += 1
-
-    if "tunneling" in reason or "tunnel" in reason:
-        statistics["tunnel_detections"] += 1
-
-    if "invalid domain" in reason:
-        statistics["invalid_requests"] += 1
-
-    return result
+    return JSONResponse(
+        content=safe_result
+    )
 
 
 # =========================================================
-# STATISTICS ENDPOINT
+# DASHBOARD STATISTICS
 # =========================================================
 
 @app.get("/stats")
-def get_statistics():
+def get_stats():
+
+    logs = read_logs()
+
+    total_requests = len(logs)
+
+    allowed_requests = sum(
+        1
+        for log in logs
+        if str(log.get("action", "")).upper() == "ALLOW"
+    )
+
+    blocked_requests = sum(
+        1
+        for log in logs
+        if str(log.get("action", "")).upper() == "BLOCK"
+    )
+
+    dga_detections = sum(
+        1
+        for log in logs
+        if log.get("dga_detected", False) is True
+    )
+
+    tunnel_detections = sum(
+        1
+        for log in logs
+        if log.get("tunnel_detected", False) is True
+    )
+
+    invalid_requests = sum(
+        1
+        for log in logs
+        if str(log.get("security_status", "")).upper()
+        == "INVALID"
+    )
 
     return {
-        "status": "success",
-        "statistics": statistics,
+        "statistics": {
+            "total_requests": total_requests,
+            "allowed_requests": allowed_requests,
+            "blocked_requests": blocked_requests,
+            "dga_detections": dga_detections,
+            "tunnel_detections": tunnel_detections,
+            "invalid_requests": invalid_requests
+        }
     }
 
 
 # =========================================================
-# LOGS ENDPOINT
+# DASHBOARD LOGS
 # =========================================================
 
 @app.get("/logs")
 def get_logs():
 
-    if not LOG_FILE.exists():
-        return {
-            "status": "success",
-            "count": 0,
-            "logs": [],
-        }
-
-    try:
-
-        lines = LOG_FILE.read_text(
-            encoding="utf-8",
-            errors="ignore"
-        ).splitlines()
-
-        recent_logs = lines[-50:]
-
-        return {
-            "status": "success",
-            "count": len(recent_logs),
-            "logs": recent_logs,
-        }
-
-    except Exception as error:
-
-        return {
-            "status": "error",
-            "message": str(error),
-            "logs": [],
-        }
-
-
-# =========================================================
-# DASHBOARD SUMMARY
-# =========================================================
-
-@app.get("/dashboard")
-def dashboard():
-
-    recent_logs = []
-
-    if LOG_FILE.exists():
-
-        try:
-
-            lines = LOG_FILE.read_text(
-                encoding="utf-8",
-                errors="ignore"
-            ).splitlines()
-
-            for line in lines[-10:]:
-
-                try:
-                    recent_logs.append(json.loads(line))
-
-                except json.JSONDecodeError:
-                    continue
-
-        except Exception:
-            recent_logs = []
+    logs = read_logs()
 
     return {
-        "status": "success",
-
-        "service": {
-            "name": "DNS Security Gateway",
-            "status": "online",
-        },
-
-        "statistics": statistics,
-
-        "recent_events": recent_logs,
-
-        "security_modules": {
-            "blocklist": "active",
-            "dga_detection": "active",
-            "dns_tunneling_detection": "active",
-            "dns_cache": "active",
-            "logging": "active",
-        },
+        "logs": logs
     }
-
-
-# Serve the production frontend from the same origin as the API when it has
-# been built with `npm run build`.
-if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
-

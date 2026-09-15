@@ -1,40 +1,103 @@
+
 """
 DNS Security Gateway
 Security Engine
-
-Performs:
-1. Domain normalization
-2. Blocklist checking
-3. Domain validation
-4. DGA detection using ML
-5. DNS tunneling detection
 """
 
 from pathlib import Path
+import importlib.util
 import sys
 
 
 # =========================================================
-# PROJECT PATH
+# PATHS
 # =========================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SECURITY_ENGINE_PATH = Path(__file__).resolve().parent
-
-if str(SECURITY_ENGINE_PATH) not in sys.path:
-    sys.path.insert(0, str(SECURITY_ENGINE_PATH))
+SECURITY_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SECURITY_DIR.parent
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
 # =========================================================
-# IMPORTS
+# MODULE LOADER
 # =========================================================
 
-from blocklist.engine import BlocklistEngine
-from ml.model import DomainScoreModel
-from tunnel.detector import TunnelDetector
+def load_module(name, path):
+
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Required file not found: {path}"
+        )
+
+    spec = importlib.util.spec_from_file_location(
+        name,
+        path
+    )
+
+    if spec is None or spec.loader is None:
+        raise ImportError(
+            f"Could not load module: {path}"
+        )
+
+    module = importlib.util.module_from_spec(spec)
+
+    sys.modules[name] = module
+
+    spec.loader.exec_module(module)
+
+    return module
+
+
+# =========================================================
+# LOAD BLOCKLIST
+# =========================================================
+
+blocklist_module = load_module(
+    "security_blocklist",
+    SECURITY_DIR / "blocklist" / "engine.py"
+)
+
+BlocklistEngine = blocklist_module.BlocklistEngine
+
+
+# =========================================================
+# LOAD DGA DETECTOR
+# =========================================================
+
+dga_module = load_module(
+    "security_dga",
+    SECURITY_DIR / "dga" / "detector.py"
+)
+
+DGADetector = dga_module.DGADetector
+
+
+# =========================================================
+# LOAD ML PREDICTOR
+# =========================================================
+
+ml_module = load_module(
+    "security_ml_predictor",
+    SECURITY_DIR / "ml" / "predictor.py"
+)
+
+XGBoostDomainPredictor = (
+    ml_module.XGBoostDomainPredictor
+)
+
+
+# =========================================================
+# LOAD DNS TUNNEL DETECTOR
+# =========================================================
+
+tunnel_module = load_module(
+    "security_tunnel",
+    SECURITY_DIR / "tunnel" / "detector.py"
+)
+
+TunnelDetector = tunnel_module.TunnelDetector
 
 
 # =========================================================
@@ -42,277 +105,497 @@ from tunnel.detector import TunnelDetector
 # =========================================================
 
 class SecurityEngine:
-    """Performs security checks on DNS domains."""
+    """
+    Combines:
 
-    DGA_THRESHOLD = 0.90
+    1. Blocklist
+    2. DGA detection
+    3. XGBoost ML
+    4. DNS tunnel detection
+    """
 
     def __init__(self, blocklist=None):
-        """Initialize the Security Engine."""
 
-        self.blocklist = (
-            blocklist or BlocklistEngine()
-        )
-
-        self.ml_model = DomainScoreModel()
-
-        self.tunnel_detector = TunnelDetector()
-
-        print(
-            "[SECURITY] Security Engine initialized."
-        )
-
-    # =====================================================
-    # DOMAIN NORMALIZATION
-    # =====================================================
-
-    def normalize_domain(self, domain):
-        """Normalize a domain name."""
-
-        if domain is None:
-            return ""
-
-        domain = str(
-            domain
-        ).strip().lower()
-
-        domain = domain.rstrip(".")
-
-        return domain
-
-    # =====================================================
-    # DOMAIN VALIDATION
-    # =====================================================
-
-    def is_valid_domain_format(self, domain):
-        """Perform basic domain-format validation."""
-
-        if not domain:
-            return False
-
-        parts = domain.split(".")
-
-        if len(parts) < 2:
-            return False
-
-        for part in parts:
-
-            if not part:
-                return False
-
-            if len(part) > 63:
-                return False
-
-            for character in part:
-
-                if not (
-                    character.isalnum()
-                    or character == "-"
-                ):
-                    return False
-
-            if (
-                part.startswith("-")
-                or part.endswith("-")
-            ):
-                return False
-
-        return True
-
-    # =====================================================
-    # SECURITY CHECK
-    # =====================================================
-
-    def check_domain(self, domain):
-        """
-        Perform all security checks.
-
-        Checks:
-
-        1. Blocklist
-        2. Domain validation
-        3. DGA ML detection
-        4. DNS tunnel detection
-        """
-
-        # -------------------------------------------------
-        # NORMALIZE
-        # -------------------------------------------------
-
-        domain = self.normalize_domain(
-            domain
-        )
-
-        # -------------------------------------------------
-        # EMPTY DOMAIN
-        # -------------------------------------------------
-
-        if not domain:
-
-            result = {
-                "domain": domain,
-                "status": "BLOCK",
-                "reason": "Empty domain",
-            }
-
-            print(
-                f"[SECURITY] BLOCKED: {domain} "
-                f"| {result['reason']}"
-            )
-
-            return result
+        print("[SECURITY] Initializing Security Engine...")
 
         # -------------------------------------------------
         # BLOCKLIST
         # -------------------------------------------------
 
-        if self.blocklist.is_blocked(
-            domain
-        ):
-
-            result = {
-                "domain": domain,
-                "status": "BLOCK",
-                "reason": (
-                    "Domain found in local "
-                    "blocklist"
-                ),
-            }
-
-            print(
-                f"[SECURITY] BLOCKED: {domain} "
-                f"| {result['reason']}"
-            )
-
-            return result
-
-        # -------------------------------------------------
-        # DOMAIN VALIDATION
-        # -------------------------------------------------
-
-        if not self.is_valid_domain_format(
-            domain
-        ):
-
-            result = {
-                "domain": domain,
-                "status": "BLOCK",
-                "reason": (
-                    "Invalid domain format"
-                ),
-            }
-
-            print(
-                f"[SECURITY] BLOCKED: {domain} "
-                f"| {result['reason']}"
-            )
-
-            return result
-
-        # -------------------------------------------------
-        # DGA ML CHECK
-        # -------------------------------------------------
-
-        ml_result = self.ml_model.predict(
-            domain
+        self.blocklist = (
+            blocklist
+            if blocklist is not None
+            else BlocklistEngine()
         )
 
-        prediction = ml_result.get(
-            "prediction",
-            "UNKNOWN"
-        )
-
-        probability = ml_result.get(
-            "probability"
-        )
-
-        if (
-            prediction == "DGA"
-            and probability is not None
-            and probability >= self.DGA_THRESHOLD
-        ):
-
-            result = {
-                "domain": domain,
-                "status": "BLOCK",
-                "reason": (
-                    "ML detected probable DGA "
-                    f"domain "
-                    f"(confidence: "
-                    f"{probability * 100:.2f}%)"
-                ),
-                "ml_prediction": prediction,
-                "ml_probability": probability,
-            }
-
-            print(
-                f"[SECURITY] BLOCKED: {domain} "
-                f"| {result['reason']}"
-            )
-
-            return result
-
         # -------------------------------------------------
-        # DNS TUNNEL CHECK
+        # DGA
         # -------------------------------------------------
 
-        tunnel_result = (
-            self.tunnel_detector.analyze_query(
+        self.dga = DGADetector()
+
+        # -------------------------------------------------
+        # ML
+        # -------------------------------------------------
+
+        try:
+
+            self.ml = XGBoostDomainPredictor()
+
+        except Exception as e:
+
+            print(f"[ML] Warning: {e}")
+
+            self.ml = None
+
+        # -------------------------------------------------
+        # DNS TUNNEL
+        # -------------------------------------------------
+
+        self.tunnel = TunnelDetector()
+
+        print("[SECURITY] Security Engine initialized.")
+
+
+    # =====================================================
+    # VALIDATE DOMAIN
+    # =====================================================
+
+    def _valid_domain(self, domain):
+
+        if not isinstance(domain, str):
+            return False
+
+        domain = (
+            domain
+            .strip()
+            .lower()
+            .rstrip(".")
+        )
+
+        if not domain:
+            return False
+
+        if "_" in domain:
+            return False
+
+        if " " in domain:
+            return False
+
+        if "." not in domain:
+            return False
+
+        if len(domain) > 253:
+            return False
+
+        return True
+
+
+    # =====================================================
+    # BLOCKLIST CHECK
+    # =====================================================
+
+    def _check_blocklist(self, domain):
+
+        try:
+
+            result = self.blocklist.check_domain(
                 domain
             )
+
+            if isinstance(result, bool):
+                return result
+
+            if isinstance(result, dict):
+
+                return (
+                    result.get("blocked", False)
+                    or result.get("is_blocked", False)
+                )
+
+        except Exception:
+            pass
+
+        return False
+
+
+    # =====================================================
+    # DGA CHECK
+    # =====================================================
+
+    def _check_dga(self, domain):
+
+        try:
+
+            # IMPORTANT:
+            # Our DGADetector uses check_domain()
+
+            if hasattr(self.dga, "check_domain"):
+
+                return self.dga.check_domain(
+                    domain
+                )
+
+            # Compatibility with other detector versions
+
+            if hasattr(self.dga, "analyze"):
+
+                return self.dga.analyze(
+                    domain
+                )
+
+            if hasattr(self.dga, "detect"):
+
+                return self.dga.detect(
+                    domain
+                )
+
+            if hasattr(self.dga, "check"):
+
+                return self.dga.check(
+                    domain
+                )
+
+        except Exception as e:
+
+            print(f"[DGA] Warning: {e}")
+
+        return {
+            "domain": domain,
+            "is_suspicious": False,
+            "risk": "LOW",
+            "score": 0,
+            "reason": "DGA detector unavailable"
+        }
+
+
+    # =====================================================
+    # ML CHECK
+    # =====================================================
+
+    def _check_ml(self, domain):
+
+        if self.ml is None:
+
+            return {
+                "domain": domain,
+                "status": "UNAVAILABLE",
+                "risk": "LOW",
+                "prediction": 0,
+                "suspicious_probability": 0
+            }
+
+        try:
+
+            return self.ml.predict(
+                domain
+            )
+
+        except Exception as e:
+
+            print(f"[ML] Warning: {e}")
+
+            return {
+                "domain": domain,
+                "status": "UNAVAILABLE",
+                "risk": "LOW",
+                "prediction": 0,
+                "suspicious_probability": 0
+            }
+
+
+    # =====================================================
+    # DNS TUNNEL CHECK
+    # =====================================================
+
+    def _check_tunnel(self, domain):
+
+        try:
+
+            if hasattr(self.tunnel, "analyze"):
+
+                return self.tunnel.analyze(
+                    domain
+                )
+
+            if hasattr(self.tunnel, "detect"):
+
+                return self.tunnel.detect(
+                    domain
+                )
+
+            if hasattr(self.tunnel, "check"):
+
+                return self.tunnel.check(
+                    domain
+                )
+
+        except Exception as e:
+
+            print(f"[TUNNEL] Warning: {e}")
+
+        return {
+            "domain": domain,
+            "status": "NORMAL",
+            "suspicious": False,
+            "score": 0
+        }
+
+
+    # =====================================================
+    # MAIN SECURITY CHECK
+    # =====================================================
+
+    def check_domain(self, domain):
+
+        domain = (
+            str(domain)
+            .strip()
+            .lower()
+            .rstrip(".")
         )
 
-        if tunnel_result["suspicious"]:
+        print()
+        print("[SECURITY] Checking domain:")
+        print(f"[SECURITY] {domain}")
 
-            result = {
-                "domain": domain,
-                "status": "BLOCK",
-                "reason": (
-                    "Possible DNS tunneling "
-                    "activity detected"
-                ),
-                "ml_prediction": prediction,
-                "ml_probability": probability,
-                "tunnel_score": (
-                    tunnel_result["score"]
-                ),
-                "tunnel_indicators": (
-                    tunnel_result["indicators"]
-                ),
-            }
+
+        # -------------------------------------------------
+        # INVALID DOMAIN
+        # -------------------------------------------------
+
+        if not self._valid_domain(domain):
 
             print(
                 f"[SECURITY] BLOCKED: {domain} "
-                f"| {result['reason']}"
+                "| Invalid domain format"
             )
 
-            return result
+            return {
+                "domain": domain,
+                "status": "BLOCK",
+                "reason": "Invalid domain format",
+                "risk_score": 100
+            }
+
+
+        # -------------------------------------------------
+        # BLOCKLIST
+        # -------------------------------------------------
+
+        blocked = self._check_blocklist(
+            domain
+        )
+
+        if blocked:
+
+            print(
+                f"[SECURITY] BLOCKED: {domain} "
+                "| Blocklist match"
+            )
+
+            return {
+                "domain": domain,
+                "status": "BLOCK",
+                "reason": "Domain found in threat blocklist",
+                "risk_score": 100,
+                "blocklist": {
+                    "blocked": True
+                }
+            }
+
+
+        # -------------------------------------------------
+        # DGA
+        # -------------------------------------------------
+
+        dga_result = self._check_dga(
+            domain
+        )
+
+        dga_score = float(
+            dga_result.get("score", 0)
+            if isinstance(dga_result, dict)
+            else 0
+        )
+
+
+        # -------------------------------------------------
+        # ML
+        # -------------------------------------------------
+
+        ml_result = self._check_ml(
+            domain
+        )
+
+        ml_probability = float(
+            ml_result.get(
+                "suspicious_probability",
+                0
+            )
+            if isinstance(ml_result, dict)
+            else 0
+        )
+
+
+        # -------------------------------------------------
+        # TUNNEL
+        # -------------------------------------------------
+
+        tunnel_result = self._check_tunnel(
+            domain
+        )
+
+        tunnel_score = float(
+            tunnel_result.get("score", 0)
+            if isinstance(tunnel_result, dict)
+            else 0
+        )
+
+
+        # -------------------------------------------------
+        # RISK SCORE
+        # -------------------------------------------------
+
+        risk_score = (
+            (dga_score * 0.40)
+            + (ml_probability * 0.40)
+            + (tunnel_score * 0.20)
+        )
+
+        risk_score = round(
+            min(100, risk_score),
+            2
+        )
+
+
+        # -------------------------------------------------
+        # THREAT DECISION
+        # -------------------------------------------------
+
+        dga_high = (
+            isinstance(dga_result, dict)
+            and (
+                dga_result.get(
+                    "is_suspicious"
+                ) is True
+
+                or dga_score >= 70
+            )
+        )
+
+
+        ml_high = (
+            isinstance(ml_result, dict)
+            and (
+                ml_result.get(
+                    "status"
+                ) == "SUSPICIOUS"
+
+                or ml_result.get(
+                    "prediction"
+                ) == 1
+            )
+
+            and ml_probability >= 70
+        )
+
+
+        tunnel_high = (
+            isinstance(tunnel_result, dict)
+            and (
+                tunnel_result.get(
+                    "suspicious"
+                ) is True
+
+                or tunnel_score >= 70
+            )
+        )
+
+
+        reasons = []
+
+
+        if dga_high:
+
+            reasons.append(
+                "DGA detector identified suspicious "
+                "domain characteristics"
+            )
+
+
+        if ml_high:
+
+            reasons.append(
+                "ML model identified suspicious domain"
+            )
+
+
+        if tunnel_high:
+
+            reasons.append(
+                "DNS tunnelling indicators detected"
+            )
+
+
+        # -------------------------------------------------
+        # BLOCK HIGH RISK
+        # -------------------------------------------------
+
+        if (
+            dga_high
+            or ml_high
+            or tunnel_high
+            or risk_score >= 70
+        ):
+
+            reason = "; ".join(
+                reasons
+            )
+
+            if not reason:
+
+                reason = (
+                    "High security risk detected"
+                )
+
+
+            print(
+                f"[SECURITY] BLOCKED: {domain} "
+                f"| Risk={risk_score}"
+            )
+
+            return {
+                "domain": domain,
+                "status": "BLOCK",
+                "reason": reason,
+                "risk_score": risk_score,
+                "dga": dga_result,
+                "ml": ml_result,
+                "tunnel": tunnel_result
+            }
+
 
         # -------------------------------------------------
         # ALLOW
         # -------------------------------------------------
 
-        result = {
+        print(
+            f"[SECURITY] ALLOWED: {domain} "
+            f"| Risk={risk_score}"
+        )
+
+        return {
             "domain": domain,
             "status": "ALLOW",
             "reason": (
-                "No security rule matched"
+                "No high-confidence security threat detected"
             ),
-            "ml_prediction": prediction,
-            "ml_probability": probability,
-            "tunnel_score": (
-                tunnel_result["score"]
-            ),
-            "tunnel_indicators": (
-                tunnel_result["indicators"]
-            ),
+            "risk_score": risk_score,
+            "dga": dga_result,
+            "ml": ml_result,
+            "tunnel": tunnel_result
         }
-
-        print(
-            f"[SECURITY] ALLOWED: {domain} "
-            f"| {result['reason']}"
-        )
-
-        return result
 
 
 # =========================================================
@@ -320,121 +603,75 @@ class SecurityEngine:
 # =========================================================
 
 def test_security_engine():
-    """Test all Security Engine checks."""
 
     print("=" * 60)
+
     print(
-        "DNS SECURITY GATEWAY - "
+        "DNS SECURITY GATEWAY"
+    )
+
+    print(
         "SECURITY ENGINE TEST"
     )
+
     print("=" * 60)
+
 
     engine = SecurityEngine()
 
-    print()
 
-    print(
-        f"Loaded blocked hosts: "
-        f"{len(engine.blocklist.blocked_domains)}"
-    )
+    test_domains = [
 
-    # -----------------------------------------------------
-    # TEST 1 - SAFE DOMAIN
-    # -----------------------------------------------------
+        "google.com",
 
-    print()
-    print("=" * 60)
-    print("TEST 1 - SAFE DOMAIN")
-    print("=" * 60)
+        "example.com",
 
-    result = engine.check_domain(
-        "google.com"
-    )
+        "xj39akd92mql9283746.com",
 
-    print()
-    print("Security Result:")
-    print(result)
+        "cvyh1po636avyrsxebwbkn7.ddns.net",
 
-    # -----------------------------------------------------
-    # TEST 2 - DGA DOMAIN
-    # -----------------------------------------------------
+        "invalid_domain"
 
-    print()
-    print("=" * 60)
-    print("TEST 2 - DGA DOMAIN")
-    print("=" * 60)
-
-    result = engine.check_domain(
-        "cvyh1po636avyrsxebwbkn7.ddns.net"
-    )
-
-    print()
-    print("Security Result:")
-    print(result)
-
-    # -----------------------------------------------------
-    # TEST 3 - TUNNEL PATTERN
-    # -----------------------------------------------------
-
-    print()
-    print("=" * 60)
-    print("TEST 3 - DNS TUNNEL PATTERN")
-    print("=" * 60)
-
-    tunnel_queries = [
-        "a8f39dk2.example.net",
-        "k29fj30x.example.net",
-        "p91kd82m.example.net",
-        "x73md91q.example.net",
-        "q82jf30k.example.net",
-        "m19dk72p.example.net",
-        "z82ks91d.example.net",
-        "r72jf20x.example.net",
-        "b39kd82m.example.net",
-        "n20fj73q.example.net",
-        "w82kd91p.example.net",
-        "t73mx20k.example.net",
-        "h39jf82d.example.net",
-        "y20kd73m.example.net",
-        "c91fj82q.example.net",
     ]
 
-    for query in tunnel_queries:
 
-        result = engine.check_domain(
-            query
+    for domain in test_domains:
+
+        print()
+
+        print("-" * 60)
+
+        print(
+            f"TEST DOMAIN: {domain}"
         )
 
-    print()
-    print("Final Tunnel Security Result:")
-    print(result)
 
-    # -----------------------------------------------------
-    # TEST 4 - INVALID DOMAIN
-    # -----------------------------------------------------
+        result = engine.check_domain(
+            domain
+        )
+
+
+        print(
+            f"RESULT : {result['status']}"
+        )
+
+        print(
+            f"RISK   : {result['risk_score']}"
+        )
+
+        print(
+            f"REASON : {result['reason']}"
+        )
+
 
     print()
+
     print("=" * 60)
-    print("TEST 4 - INVALID DOMAIN")
-    print("=" * 60)
 
-    result = engine.check_domain(
-        "invalid_domain"
-    )
-
-    print()
-    print("Security Result:")
-    print(result)
-
-    # -----------------------------------------------------
-    # COMPLETE
-    # -----------------------------------------------------
-
-    print()
-    print("=" * 60)
     print(
         "SECURITY ENGINE TEST COMPLETE"
     )
+
     print("=" * 60)
 
 
@@ -443,4 +680,6 @@ def test_security_engine():
 # =========================================================
 
 if __name__ == "__main__":
+
     test_security_engine()
+

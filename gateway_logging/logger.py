@@ -3,7 +3,7 @@ DNS Security Gateway
 Gateway Logger
 
 Records DNS security events for monitoring,
-auditing, and future dashboard integration.
+auditing, statistics, and dashboard integration.
 """
 
 import json
@@ -40,39 +40,27 @@ class GatewayLogger:
         print("[LOGGER] Gateway Logger initialized.")
         print(f"[LOGGER] Log file: {LOG_FILE}")
 
-    # -----------------------------------------------------
+    # =====================================================
     # LOG REQUEST
-    # -----------------------------------------------------
+    # =====================================================
 
     def log_request(
         self,
         domain,
         security_status,
         action,
-        reason
+        reason,
+        dga_detected=False,
+        tunnel_detected=False
     ):
         """
         Record one DNS security event.
-
-        Args:
-            domain (str):
-                Requested domain.
-
-            security_status (str):
-                Result from the Security Engine.
-
-            action (str):
-                Final ALLOW or BLOCK decision.
-
-            reason (str):
-                Reason for the decision.
-
-        Returns:
-            dict:
-                Recorded event.
         """
 
-        # Normalize values.
+        # -------------------------------------------------
+        # NORMALIZE VALUES
+        # -------------------------------------------------
+
         domain = str(domain).strip().lower()
 
         security_status = str(
@@ -95,10 +83,22 @@ class GatewayLogger:
             ).isoformat(
                 timespec="seconds"
             ),
+
             "domain": domain,
+
             "security_status": security_status,
+
             "action": action,
+
             "reason": reason,
+
+            "dga_detected": bool(
+                dga_detected
+            ),
+
+            "tunnel_detected": bool(
+                tunnel_detected
+            )
         }
 
         # -------------------------------------------------
@@ -158,10 +158,13 @@ def read_logs():
                 continue
 
             try:
+
                 event = json.loads(line)
+
                 events.append(event)
 
             except json.JSONDecodeError:
+
                 print(
                     "[LOGGER] Warning: "
                     "Invalid log entry skipped."
@@ -171,36 +174,132 @@ def read_logs():
 
 
 # =========================================================
+# CALCULATE STATISTICS
+# =========================================================
+
+def get_statistics():
+    """
+    Calculate dashboard statistics from recorded logs.
+    """
+
+    events = read_logs()
+
+    total_requests = len(events)
+
+    allowed_requests = 0
+
+    blocked_requests = 0
+
+    dga_detections = 0
+
+    tunnel_detections = 0
+
+    invalid_requests = 0
+
+    for event in events:
+
+        action = str(
+            event.get(
+                "action",
+                ""
+            )
+        ).upper()
+
+        # ---------------------------------------------
+        # ALLOW / BLOCK
+        # ---------------------------------------------
+
+        if action == "ALLOW":
+
+            allowed_requests += 1
+
+        elif action == "BLOCK":
+
+            blocked_requests += 1
+
+        # ---------------------------------------------
+        # DGA
+        # ---------------------------------------------
+
+        if event.get(
+            "dga_detected",
+            False
+        ):
+
+            dga_detections += 1
+
+        # ---------------------------------------------
+        # DNS TUNNEL
+        # ---------------------------------------------
+
+        if event.get(
+            "tunnel_detected",
+            False
+        ):
+
+            tunnel_detections += 1
+
+        # ---------------------------------------------
+        # INVALID
+        # ---------------------------------------------
+
+        if action == "INVALID":
+
+            invalid_requests += 1
+
+    return {
+        "total_requests": total_requests,
+
+        "allowed_requests": allowed_requests,
+
+        "blocked_requests": blocked_requests,
+
+        "dga_detections": dga_detections,
+
+        "tunnel_detections": tunnel_detections,
+
+        "invalid_requests": invalid_requests
+    }
+
+
+# =========================================================
 # TEST
 # =========================================================
 
 def test_logger():
-    """Test the Gateway Logger."""
 
     print("=" * 60)
-    print("DNS SECURITY GATEWAY - LOGGER TEST")
+
+    print(
+        "DNS SECURITY GATEWAY - LOGGER TEST"
+    )
+
     print("=" * 60)
 
     logger = GatewayLogger()
 
     # -----------------------------------------------------
-    # TEST 1 - ALLOW EVENT
+    # TEST EVENT
     # -----------------------------------------------------
-
-    print()
-    print("=" * 60)
-    print("TEST 1 - ALLOW EVENT")
-    print("=" * 60)
 
     event = logger.log_request(
         domain="example.com",
+
         security_status="ALLOW",
+
         action="ALLOW",
-        reason="No basic security rule matched"
+
+        reason="No security threat detected",
+
+        dga_detected=False,
+
+        tunnel_detected=False
     )
 
     print()
-    print("Log event:")
+
+    print("Recorded event:")
+
     print(
         json.dumps(
             event,
@@ -209,64 +308,28 @@ def test_logger():
     )
 
     # -----------------------------------------------------
-    # TEST 2 - BLOCK EVENT
+    # STATISTICS
     # -----------------------------------------------------
 
     print()
-    print("=" * 60)
-    print("TEST 2 - BLOCK EVENT")
-    print("=" * 60)
 
-    event = logger.log_request(
-        domain="malicious.example",
-        security_status="BLOCK",
-        action="BLOCK",
-        reason="Domain found in local blocklist"
-    )
+    print("Current statistics:")
 
-    print()
-    print("Log event:")
     print(
         json.dumps(
-            event,
+            get_statistics(),
             indent=2
         )
     )
 
-    # -----------------------------------------------------
-    # TEST 3 - READ LOGS
-    # -----------------------------------------------------
-
     print()
-    print("=" * 60)
-    print("TEST 3 - READ LOG FILE")
-    print("=" * 60)
 
-    events = read_logs()
+    print("=" * 60)
 
     print(
-        f"Total log events: {len(events)}"
+        "LOGGER TEST COMPLETE"
     )
 
-    if events:
-
-        print()
-        print("Latest event:")
-
-        print(
-            json.dumps(
-                events[-1],
-                indent=2
-            )
-        )
-
-    # -----------------------------------------------------
-    # COMPLETE
-    # -----------------------------------------------------
-
-    print()
-    print("=" * 60)
-    print("LOGGER TEST COMPLETE")
     print("=" * 60)
 
 
@@ -275,4 +338,5 @@ def test_logger():
 # =========================================================
 
 if __name__ == "__main__":
+
     test_logger()

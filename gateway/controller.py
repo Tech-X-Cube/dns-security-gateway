@@ -33,11 +33,15 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 # =========================================================
-# LOAD SECURITY ENGINE
+# SECURITY ENGINE PATH
 # =========================================================
 
 SECURITY_ENGINE_PATH = PROJECT_ROOT / "security-engine"
 
+
+# =========================================================
+# MODULE LOADER
+# =========================================================
 
 def load_module(module_name, file_path):
     """Load a Python module from a file path."""
@@ -61,7 +65,10 @@ def load_module(module_name, file_path):
     return module
 
 
-# Load security main.py
+# =========================================================
+# LOAD SECURITY ENGINE
+# =========================================================
+
 security_main = load_module(
     "security_engine_main",
     SECURITY_ENGINE_PATH / "main.py"
@@ -70,7 +77,10 @@ security_main = load_module(
 SecurityEngine = security_main.SecurityEngine
 
 
-# Load policy_engine.py
+# =========================================================
+# LOAD POLICY ENGINE
+# =========================================================
+
 policy_module = load_module(
     "security_policy_engine",
     SECURITY_ENGINE_PATH / "policy_engine.py"
@@ -84,7 +94,7 @@ PolicyEngine = policy_module.PolicyEngine
 # =========================================================
 
 from gateway_logging.logger import GatewayLogger
-from dns.handler import DNSRequestHandler
+from dns_gateway.handler import DNSRequestHandler
 
 
 # =========================================================
@@ -100,16 +110,28 @@ class GatewayController:
             "[GATEWAY] Initializing Gateway Controller..."
         )
 
-        # Security Engine
+        # -------------------------------------------------
+        # SECURITY ENGINE
+        # -------------------------------------------------
+
         self.security_engine = SecurityEngine()
 
-        # Policy Engine
+        # -------------------------------------------------
+        # POLICY ENGINE
+        # -------------------------------------------------
+
         self.policy_engine = PolicyEngine()
 
-        # Logger
+        # -------------------------------------------------
+        # LOGGER
+        # -------------------------------------------------
+
         self.logger = GatewayLogger()
 
-        # DNS Handler
+        # -------------------------------------------------
+        # DNS HANDLER
+        # -------------------------------------------------
+
         self.dns_handler = DNSRequestHandler()
 
         print(
@@ -117,13 +139,13 @@ class GatewayController:
         )
 
     # =====================================================
-    # PROCESS REQUEST
+    # PROCESS DNS REQUEST
     # =====================================================
 
     def process_request(self, domain):
         """
-        Process a DNS request through the complete
-        security pipeline.
+        Process one DNS request through the complete
+        security gateway pipeline.
         """
 
         print()
@@ -135,9 +157,9 @@ class GatewayController:
 
         print("=" * 60)
 
-        # -------------------------------------------------
+        # =================================================
         # STEP 1 - SECURITY ENGINE
-        # -------------------------------------------------
+        # =================================================
 
         security_result = (
             self.security_engine.check_domain(
@@ -145,9 +167,9 @@ class GatewayController:
             )
         )
 
-        # -------------------------------------------------
+        # =================================================
         # STEP 2 - POLICY ENGINE
-        # -------------------------------------------------
+        # =================================================
 
         policy_result = (
             self.policy_engine.make_decision(
@@ -155,9 +177,9 @@ class GatewayController:
             )
         )
 
-        # -------------------------------------------------
-        # STEP 3 - LOGGER
-        # -------------------------------------------------
+        # =================================================
+        # STEP 3 - LOGGING
+        # =================================================
 
         self.logger.log_request(
             domain=policy_result["domain"],
@@ -169,9 +191,9 @@ class GatewayController:
             reason=policy_result["reason"]
         )
 
-        # -------------------------------------------------
+        # =================================================
         # STEP 4 - DNS RESOLUTION
-        # -------------------------------------------------
+        # =================================================
 
         if policy_result["action"] == "ALLOW":
 
@@ -189,41 +211,151 @@ class GatewayController:
                 "[GATEWAY] DNS request blocked."
             )
 
-        # -------------------------------------------------
-        # STEP 5 - FINAL RESULT
-        # -------------------------------------------------
+        # =================================================
+        # STEP 5 - BUILD FINAL RESULT
+        # =================================================
 
         final_result = {
             "domain": policy_result["domain"],
+
             "action": policy_result["action"],
+
             "reason": policy_result["reason"],
+
+            "risk_score": security_result.get(
+                "risk_score",
+                0
+            ),
+
+            "security_status": security_result.get(
+                "status",
+                "UNKNOWN"
+            ),
+
+            "dga": security_result.get(
+                "dga"
+            ),
+
+            "ml": security_result.get(
+                "ml"
+            ),
+
+            "heuristics": security_result.get(
+                "heuristics"
+            ),
+
+            "tunnel": security_result.get(
+                "tunnel"
+            ),
+
             "dns_response": dns_response
         }
 
-        # -------------------------------------------------
-        # DISPLAY FINAL RESULT
-        # -------------------------------------------------
+        # =================================================
+        # STEP 6 - DISPLAY FINAL DECISION
+        # =================================================
 
         print()
         print("[GATEWAY] FINAL DECISION")
 
         print(
-            f"Domain : {final_result['domain']}"
+            f"Domain      : "
+            f"{final_result['domain']}"
         )
 
         print(
-            f"Action : {final_result['action']}"
+            f"Action      : "
+            f"{final_result['action']}"
         )
 
         print(
-            f"Reason : {final_result['reason']}"
+            f"Risk Score  : "
+            f"{final_result['risk_score']}"
         )
+
+        print(
+            f"Reason      : "
+            f"{final_result['reason']}"
+        )
+
+        # -------------------------------------------------
+        # ML RESULT
+        # -------------------------------------------------
+
+        if final_result["ml"]:
+
+            ml_result = final_result["ml"]
+
+            print(
+                f"ML Status   : "
+                f"{ml_result.get('status', 'UNKNOWN')}"
+            )
+
+            print(
+                f"ML Risk     : "
+                f"{ml_result.get('risk', 'UNKNOWN')}"
+            )
+
+            print(
+                f"ML Confidence: "
+                f"{ml_result.get('confidence', 0)}%"
+            )
+
+            print(
+                f"ML Suspicious: "
+                f"{ml_result.get('suspicious_probability', 0)}%"
+            )
+
+        # -------------------------------------------------
+        # DGA RESULT
+        # -------------------------------------------------
+
+        if final_result["dga"]:
+
+            dga_result = final_result["dga"]
+
+            print(
+                f"DGA Risk    : "
+                f"{dga_result.get('risk', 'UNKNOWN')}"
+            )
+
+            print(
+                f"DGA Score   : "
+                f"{dga_result.get('score', 0)}"
+            )
+
+        # -------------------------------------------------
+        # TUNNEL RESULT
+        # -------------------------------------------------
+
+        if final_result["tunnel"]:
+
+            tunnel_result = final_result["tunnel"]
+
+            print(
+                f"Tunnel      : "
+                f"{tunnel_result.get('status', 'UNKNOWN')}"
+            )
+
+            print(
+                f"Tunnel Score: "
+                f"{tunnel_result.get('score', 0)}"
+            )
+
+        # -------------------------------------------------
+        # DNS RESPONSE
+        # -------------------------------------------------
 
         if policy_result["action"] == "ALLOW":
 
             print(
-                f"DNS Response : {dns_response}"
+                f"DNS Response: "
+                f"{dns_response}"
             )
+
+        # -------------------------------------------------
+        # RETURN
+        # -------------------------------------------------
 
         return final_result
 
@@ -245,9 +377,9 @@ def test_gateway_controller():
 
     gateway = GatewayController()
 
-    # -----------------------------------------------------
+    # =====================================================
     # TEST 1 - SAFE DOMAIN
-    # -----------------------------------------------------
+    # =====================================================
 
     print()
     print("=" * 60)
@@ -262,13 +394,13 @@ def test_gateway_controller():
     print("Returned Result:")
     print(result)
 
-    # -----------------------------------------------------
-    # TEST 2 - DGA DOMAIN
-    # -----------------------------------------------------
+    # =====================================================
+    # TEST 2 - DGA / ML SUSPICIOUS DOMAIN
+    # =====================================================
 
     print()
     print("=" * 60)
-    print("TEST 2 - DGA DOMAIN")
+    print("TEST 2 - DGA + ML SUSPICIOUS DOMAIN")
     print("=" * 60)
 
     result = gateway.process_request(
@@ -279,30 +411,45 @@ def test_gateway_controller():
     print("Returned Result:")
     print(result)
 
-    # -----------------------------------------------------
-    # TEST 3 - DNS TUNNEL PATTERN
-    # -----------------------------------------------------
+    # =====================================================
+    # TEST 3 - MULTIPLE DNS QUERIES
+    # =====================================================
 
     print()
     print("=" * 60)
-    print("TEST 3 - DNS TUNNEL PATTERN")
+    print("TEST 3 - MULTIPLE DNS QUERIES")
     print("=" * 60)
 
     tunnel_queries = [
+
         "a8f39dk2.example.net",
+
         "k29fj30x.example.net",
+
         "p91kd82m.example.net",
+
         "x73md91q.example.net",
+
         "q82jf30k.example.net",
+
         "m19dk72p.example.net",
+
         "z82ks91d.example.net",
+
         "r72jf20x.example.net",
+
         "b39kd82m.example.net",
+
         "n20fj73q.example.net",
+
         "w82kd91p.example.net",
+
         "t73mx20k.example.net",
+
         "h39jf82d.example.net",
+
         "y20kd73m.example.net",
+
         "c91fj82q.example.net"
     ]
 
@@ -315,12 +462,12 @@ def test_gateway_controller():
         )
 
     print()
-    print("Final Tunnel Result:")
+    print("Final Multiple-Query Result:")
     print(result)
 
-    # -----------------------------------------------------
+    # =====================================================
     # TEST 4 - INVALID DOMAIN
-    # -----------------------------------------------------
+    # =====================================================
 
     print()
     print("=" * 60)
@@ -335,9 +482,9 @@ def test_gateway_controller():
     print("Returned Result:")
     print(result)
 
-    # -----------------------------------------------------
+    # =====================================================
     # COMPLETE
-    # -----------------------------------------------------
+    # =====================================================
 
     print()
     print("=" * 60)

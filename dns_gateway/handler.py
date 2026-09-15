@@ -1,4 +1,3 @@
-
 """
 DNS Security Gateway
 DNS Request Handler
@@ -33,8 +32,8 @@ if str(SECURITY_ENGINE_PATH) not in sys.path:
 
 from blocklist.engine import BlocklistEngine
 
-# Import local cache.py directly from the dns folder.
-CACHE_PATH = PROJECT_ROOT / "dns" / "cache.py"
+# Import local cache.py directly from the dns_gateway folder.
+CACHE_PATH = PROJECT_ROOT / "dns_gateway" / "cache.py"
 
 import importlib.util
 
